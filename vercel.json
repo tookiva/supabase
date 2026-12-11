@@ -2,6 +2,7 @@
   "rewrites": [
     { "source": "/admin", "destination": "/index.html" },
     { "source": "/demo", "destination": "/index.html" },
-    { "source": "/b/:slug", "destination": "/index.html" }
+    { "source": "/b/:slug", "destination": "/index.html" },
+    { "source": "/tv/:slug", "destination": "/index.html" }
   ]
 }

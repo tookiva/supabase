@@ -3,7 +3,7 @@ revoke all on schema private from public, anon, authenticated;
 
 create table if not exists private.businesses (
   id uuid primary key default gen_random_uuid(),
-  owner_id uuid not null references auth.users(id) on delete cascade,
+  owner_id uuid references auth.users(id) on delete cascade,
   slug text not null unique check (slug ~ '^[a-z0-9]+(-[a-z0-9]+)*$'),
   name text not null check (char_length(name) between 2 and 80),
   avg_service_minutes integer not null default 10 check (avg_service_minutes between 1 and 120),
@@ -58,7 +58,8 @@ begin
   return new;
 end;
 $$;
-create or replace trigger make_event_row after insert on private.businesses
+drop trigger if exists make_event_row on private.businesses;
+create trigger make_event_row after insert on private.businesses
 for each row execute function private.make_event_row();
 
 create or replace function private.bump_queue(p_slug text) returns void
@@ -71,6 +72,10 @@ language sql stable security definer set search_path = '' as $$
   select jsonb_build_object(
     'name', b.name, 'slug', b.slug, 'is_demo', b.is_demo, 'avg_minutes', b.avg_service_minutes,
     'serving', s.number, 'waiting', count(w.id),
+    'next_numbers', coalesce((
+      select jsonb_agg(n.number order by n.number)
+      from (select number from private.tickets where business_id = b.id and status = 'waiting' order by number limit 5) n
+    ), '[]'::jsonb),
     'ticket', case when t.id is not null then jsonb_build_object(
       'id', t.id, 'number', t.number, 'status', t.status,
       'ahead', case when t.status = 'waiting' then count(w.id) filter (where w.number < t.number) else 0 end,
@@ -133,7 +138,7 @@ begin
   if auth.uid() is null or coalesce((auth.jwt()->>'is_anonymous')::boolean, false) then
     raise exception 'Inicia sesión con una cuenta para crear un negocio.';
   end if;
-  if char_length(p_slug) not between 3 and 48 or p_slug like 'demo-%' then
+  if char_length(p_slug) not between 3 and 48 or p_slug like 'demo-%' or p_slug = 'barberia-santiago' then
     raise exception 'El enlace del negocio no es válido.';
   end if;
   insert into private.businesses(owner_id, slug, name) values (auth.uid(), p_slug, btrim(p_name));
@@ -143,8 +148,27 @@ exception when unique_violation then
 end;
 $$;
 
-create or replace function public.admin_queue(p_slug text) returns jsonb
-language sql stable security definer set search_path = '' as $$
+create or replace function private.day_start() returns timestamptz
+language sql stable set search_path = '' as $$
+  select date_trunc('day', statement_timestamp() at time zone 'America/Santiago') at time zone 'America/Santiago';
+$$;
+
+create or replace function private.queue_stats(p_business uuid) returns jsonb
+language sql stable set search_path = '' as $$
+  select jsonb_build_object(
+    'served', count(*),
+    'wait_seconds', coalesce(round(avg(extract(epoch from t.started_at - t.created_at))), 0),
+    'service_seconds', coalesce(round(avg(extract(epoch from t.ended_at - t.started_at))), 0),
+    'by_hour', coalesce(jsonb_agg(jsonb_build_object(
+      'hour', extract(hour from t.ended_at at time zone 'America/Santiago')
+    )), '[]'::jsonb)
+  )
+  from private.tickets t
+  where t.business_id = p_business and t.status = 'done' and t.ended_at >= private.day_start();
+$$;
+
+create or replace function private.queue_panel(p_slug text, p_business uuid) returns jsonb
+language sql stable set search_path = '' as $$
   select jsonb_build_object(
     'name', b.name, 'slug', b.slug, 'is_demo', b.is_demo, 'avg_minutes', b.avg_service_minutes,
     'tickets', coalesce((
@@ -153,18 +177,53 @@ language sql stable security definer set search_path = '' as $$
       ) order by t.number)
       from private.tickets t where t.business_id = b.id and t.status in ('waiting', 'serving')
     ), '[]'::jsonb),
-    'stats', (
-      select jsonb_build_object(
-        'served', count(*),
-        'wait_seconds', coalesce(round(avg(extract(epoch from t.started_at - t.created_at))), 0),
-        'service_seconds', coalesce(round(avg(extract(epoch from t.ended_at - t.started_at))), 0)
-      )
-      from private.tickets t
-      where t.business_id = b.id and t.status = 'done'
-        and t.ended_at >= (date_trunc('day', statement_timestamp() at time zone 'America/Santiago') at time zone 'America/Santiago')
-    )
+    'stats', private.queue_stats(b.id)
   )
-  from private.businesses b where b.slug = p_slug and b.owner_id = auth.uid();
+  from private.businesses b where b.slug = p_slug and b.id = p_business;
+$$;
+
+create or replace function public.admin_queue(p_slug text) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select private.queue_panel(p_slug, id) from private.businesses where slug = p_slug and owner_id = auth.uid();
+$$;
+
+create or replace function public.demo_queue(p_slug text) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select private.queue_panel(p_slug, id) from private.businesses where slug = p_slug and is_demo and owner_id is null;
+$$;
+
+create or replace function private.apply_action(p_business uuid, p_slug text, p_action text, p_ticket uuid, p_minutes integer) returns void
+language plpgsql set search_path = '' as $$
+begin
+  case p_action
+    when 'next' then
+      if exists (select from private.tickets where business_id = p_business and status = 'serving') then
+        raise exception 'Finaliza o salta la atención actual antes de llamar a otra persona.';
+      end if;
+      update private.tickets set status = 'serving', started_at = clock_timestamp()
+      where id = (
+        select id from private.tickets where business_id = p_business and status = 'waiting' order by number limit 1
+      );
+      if not found then raise exception 'No hay personas en espera.'; end if;
+    when 'finish' then
+      update private.tickets set status = 'done', ended_at = clock_timestamp()
+      where id = p_ticket and business_id = p_business and status = 'serving';
+    when 'skip' then
+      update private.tickets set status = 'skipped', ended_at = clock_timestamp()
+      where id = p_ticket and business_id = p_business and status in ('waiting', 'serving');
+    when 'cancel' then
+      update private.tickets set status = 'cancelled', ended_at = clock_timestamp()
+      where id = p_ticket and business_id = p_business and status in ('waiting', 'serving');
+    when 'configure' then
+      if p_minutes is null or p_minutes not between 1 and 120 then
+        raise exception 'Ingresa un tiempo entre 1 y 120 minutos.';
+      end if;
+      update private.businesses set avg_service_minutes = p_minutes where id = p_business;
+    else raise exception 'Acción desconocida.';
+  end case;
+  if not found then raise exception 'Ese turno ya no está disponible.'; end if;
+  perform private.bump_queue(p_slug);
+end;
 $$;
 
 create or replace function public.admin_action(p_slug text, p_action text, p_ticket uuid default null, p_minutes integer default null)
@@ -174,34 +233,20 @@ declare
 begin
   select id into v_business from private.businesses where slug = p_slug and owner_id = auth.uid() for update;
   if not found then raise exception 'No tienes permiso para gestionar esta fila.'; end if;
+  perform private.apply_action(v_business, p_slug, p_action, p_ticket, p_minutes);
+end;
+$$;
 
-  case p_action
-    when 'next' then
-      if exists (select from private.tickets where business_id = v_business and status = 'serving') then
-        raise exception 'Finaliza o salta la atención actual antes de llamar a otra persona.';
-      end if;
-      update private.tickets set status = 'serving', started_at = clock_timestamp()
-      where id = (
-        select id from private.tickets where business_id = v_business and status = 'waiting' order by number limit 1
-      );
-    when 'finish' then
-      update private.tickets set status = 'done', ended_at = clock_timestamp()
-      where id = p_ticket and business_id = v_business and status = 'serving';
-    when 'skip' then
-      update private.tickets set status = 'skipped', ended_at = clock_timestamp()
-      where id = p_ticket and business_id = v_business and status in ('waiting', 'serving');
-    when 'cancel' then
-      update private.tickets set status = 'cancelled', ended_at = clock_timestamp()
-      where id = p_ticket and business_id = v_business and status in ('waiting', 'serving');
-    when 'configure' then
-      if p_minutes is null or p_minutes not between 1 and 120 then
-        raise exception 'Ingresa un tiempo entre 1 y 120 minutos.';
-      end if;
-      update private.businesses set avg_service_minutes = p_minutes where id = v_business;
-    else raise exception 'Acción desconocida.';
-  end case;
-  if not found then raise exception 'Ese turno ya no está disponible.'; end if;
-  perform private.bump_queue(p_slug);
+-- Demo actions are open to every visitor, but restricted to the shared demo business.
+create or replace function public.demo_action(p_slug text, p_action text, p_ticket uuid default null, p_minutes integer default null)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_business uuid;
+begin
+  select id into v_business from private.businesses
+  where slug = p_slug and is_demo and owner_id is null for update;
+  if not found then raise exception 'Esta demostración no existe.'; end if;
+  perform private.apply_action(v_business, p_slug, p_action, p_ticket, p_minutes);
 end;
 $$;
 
@@ -220,46 +265,42 @@ begin
 end;
 $$;
 
-create or replace function public.demo_open() returns text
-language plpgsql security definer set search_path = '' as $$
-declare
-  v_owner uuid := auth.uid();
-  v_slug text;
-  v_business uuid;
-begin
-  if v_owner is null then raise exception 'No se pudo iniciar la sesión de demostración.'; end if;
-  insert into private.businesses(owner_id, slug, name, is_demo)
-  values (v_owner, 'demo-' || gen_random_uuid(), 'Barbería Santiago', true)
-  on conflict (owner_id, is_demo) do nothing
-  returning id, slug into v_business, v_slug;
-  if found then
-    perform private.fill_demo(v_business);
-    perform private.bump_queue(v_slug);
-  else
-    select slug into v_slug from private.businesses where owner_id = v_owner and is_demo;
-  end if;
-  return v_slug;
-end;
-$$;
-
 create or replace function public.demo_reset(p_slug text) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
   v_business uuid;
 begin
   select id into v_business from private.businesses
-  where slug = p_slug and owner_id = auth.uid() and is_demo for update;
-  if not found then raise exception 'No tienes permiso para reiniciar esta demostración.'; end if;
+  where slug = p_slug and is_demo and owner_id is null for update;
+  if not found then raise exception 'Esta demostración no existe.'; end if;
   perform private.fill_demo(v_business);
   perform private.bump_queue(p_slug);
+end;
+$$;
+
+-- Shared demo: Barbería Santiago with five fictional customers, created once.
+insert into private.businesses(owner_id, slug, name, is_demo)
+values (null, 'barberia-santiago', 'Barbería Santiago', true)
+on conflict (slug) do nothing;
+do $$
+declare
+  v_business uuid;
+begin
+  select id into v_business from private.businesses where slug = 'barberia-santiago';
+  if not exists (select from private.tickets where business_id = v_business) then
+    perform private.fill_demo(v_business);
+    perform private.bump_queue('barberia-santiago');
+  end if;
 end;
 $$;
 
 revoke execute on function public.queue_get(text, uuid), public.queue_take(text, text),
   public.queue_cancel(text, uuid), public.admin_businesses(), public.admin_create(text, text),
   public.admin_queue(text), public.admin_action(text, text, uuid, integer),
-  public.demo_open(), public.demo_reset(text) from public, anon, authenticated;
+  public.demo_queue(text), public.demo_action(text, text, uuid, integer), public.demo_reset(text)
+  from public, anon, authenticated;
 grant execute on function public.queue_get(text, uuid), public.queue_take(text, text),
-  public.queue_cancel(text, uuid) to anon, authenticated;
+  public.queue_cancel(text, uuid), public.demo_queue(text), public.demo_action(text, text, uuid, integer),
+  public.demo_reset(text) to anon, authenticated;
 grant execute on function public.admin_businesses(), public.admin_create(text, text), public.admin_queue(text),
-  public.admin_action(text, text, uuid, integer), public.demo_open(), public.demo_reset(text) to authenticated;
+  public.admin_action(text, text, uuid, integer) to authenticated;

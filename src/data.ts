@@ -5,7 +5,8 @@ import { useEffect, useRef, useState } from 'react'
 const url = import.meta.env.VITE_SUPABASE_URL
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY
 export const supabase = url && key ? createClient(url, key) : null
-export const demoDb = url && key ? createClient(url, key, { auth: { storageKey: 'turnogo-demo-auth' } }) : null
+
+export const DEMO_SLUG = 'barberia-santiago'
 
 export type Status = 'waiting' | 'serving' | 'done' | 'skipped' | 'cancelled'
 export type Business = { name: string; slug: string; is_demo: boolean }
@@ -13,12 +14,13 @@ export type PublicQueue = Business & {
   avg_minutes: number
   waiting: number
   serving: number | null
+  next_numbers: number[]
   ticket: { number: number; status: Status; ahead: number; eta_seconds: number } | null
 }
 export type AdminQueue = Business & {
   avg_minutes: number
   tickets: { id: string; number: number; name: string | null; status: 'waiting' | 'serving'; created_at: string }[]
-  stats: { served: number; wait_seconds: number; service_seconds: number }
+  stats: { served: number; wait_seconds: number; service_seconds: number; by_hour: { hour: number }[] }
 }
 
 export async function rpc<T>(db: SupabaseClient, name: string, args: Record<string, unknown> = {}): Promise<T> {
@@ -31,8 +33,10 @@ export function message(error: unknown) {
   return error instanceof Error ? error.message : 'Ocurrió un error. Intenta nuevamente.'
 }
 
+export type QueueMode = 'public' | 'admin' | 'demo'
+
 let subscriber = 0
-export function useQueue<T>(db: SupabaseClient, slug: string, admin: boolean, token?: string | null) {
+export function useQueue<T>(db: SupabaseClient, slug: string, mode: QueueMode, token?: string | null) {
   const [queue, setQueue] = useState<T | null>(null)
   const [error, setError] = useState('')
   const [live, setLive] = useState(false)
@@ -43,15 +47,16 @@ export function useQueue<T>(db: SupabaseClient, slug: string, admin: boolean, to
     let active = true
     let busy = false
     let pending = false
+    const source = mode === 'public' ? 'queue_get' : mode === 'demo' ? 'demo_queue' : 'admin_queue'
     async function load() {
       if (busy) { pending = true; return }
       busy = true
       do {
         pending = false
         try {
-          const result = await rpc<T | null>(db, admin ? 'admin_queue' : 'queue_get', admin
-            ? { p_slug: slug }
-            : { p_slug: slug, p_token: token ?? null })
+          const result = await rpc<T | null>(db, source, mode === 'public'
+            ? { p_slug: slug, p_token: token ?? null }
+            : { p_slug: slug })
           if (active) {
             setQueue(result)
             setUpdated(Date.now())
@@ -78,7 +83,7 @@ export function useQueue<T>(db: SupabaseClient, slug: string, admin: boolean, to
       window.removeEventListener('focus', load)
       void db.removeChannel(channel)
     }
-  }, [db, slug, admin, token])
+  }, [db, slug, mode, token])
 
   return { queue, error, live, updated, reload: () => refresh.current() }
 }
@@ -89,16 +94,8 @@ export function duration(seconds: number) {
   return seconds < 60 ? `${Math.ceil(seconds)} s` : `${Math.ceil(seconds / 60)} min`
 }
 
-let demoLogin: Promise<string> | null = null
-export function openDemo(db: SupabaseClient) {
-  if (!demoLogin) demoLogin = (async () => {
-    const { data, error } = await db.auth.getSession()
-    if (error) throw new Error(error.message)
-    if (!data.session) {
-      const result = await db.auth.signInAnonymously()
-      if (result.error) throw new Error(result.error.message)
-    }
-    return rpc<string>(db, 'demo_open')
-  })().finally(() => { demoLogin = null })
-  return demoLogin
+export function hourlyCounts(entries: { hour: number }[]) {
+  const slots = Array<number>(24).fill(0)
+  for (const { hour } of entries) slots[hour] += 1
+  return slots
 }

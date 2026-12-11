@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowRight, ArrowUpRight, Clock3, MonitorPlay, QrCode, Radio, ScanLine, Smartphone, Ticket, Zap } from 'lucide-react'
 import { Link, Route, Routes, useParams } from 'react-router-dom'
-import { AdminPage } from './Admin'
+import { AccountPage, AdminPage } from './Admin'
 import { ClientQueue } from './Client'
 import { DemoPage } from './Demo'
 import { TvPage } from './Tv'
@@ -32,7 +32,7 @@ function Landing() {
       <div className="hero-visual">
         <div className="visual-top"><span><Ticket size={17} /> VISTA DEL CLIENTE</span><span className="visual-live"><i /> VISTA ILUSTRATIVA</span></div>
         <div className="sample-ticket">
-          <span className="sample-name">BARBERÍA SANTIAGO</span>
+          <span className="sample-name">BARBERÍA DEVIN</span>
           <span className="sample-caption">TU TURNO</span>
           <strong>#06</strong>
           <div className="sample-metrics"><span><small>ATENDIENDO</small><b>#04</b></span><span><small>POR DELANTE</small><b>1 persona</b></span></div>
@@ -62,6 +62,7 @@ export default function App() {
     <Route index element={<Landing />} />
     <Route path="/b/:slug" element={<PublicPage />} />
     <Route path="/admin" element={<AdminPage />} />
+    <Route path="/cuenta" element={<AccountPage />} />
     <Route path="/demo" element={<DemoPage />} />
     <Route path="/tv/:slug" element={<TvPage />} />
     <Route path="*" element={<main className="page card narrow"><h1>Página no encontrada</h1><Link to="/" className="button primary">Volver al inicio</Link></main>} />

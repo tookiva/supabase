@@ -144,6 +144,8 @@ input { display: block; width: 100%; margin-top: 5px; border: 1px solid var(--li
 .features { padding: 8px 0 46px; }
 .auth-divider { margin-top: 34px; }
 .auth-divider h2 { margin: 0; }
+.auth-hint { text-align: center; margin-top: 18px; font-size: .9rem; }
+.auth-hint a { color: var(--green); font-weight: 700; }
 .panel-tools { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .almost { border-color: var(--lime); }
 .call-alert.soon { color: var(--muted); font-size: .9rem; }

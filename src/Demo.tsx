@@ -22,7 +22,7 @@ export function DemoPage() {
   return <main className="page">
     <section className="demo-intro card">
       <div className="stack"><span className="pill demo-label"><FlaskConical size={15} /> DEMOSTRACIÓN INTERACTIVA</span><h1>Prueba TurnoGo en vivo.</h1>
-        <p>Solicita un turno a la derecha y llama a los clientes desde la izquierda. Barbería Santiago y sus cinco clientes iniciales son ficticios. Abre esta página en dos dispositivos: ambos se actualizan al instante gracias a Supabase Realtime.</p></div>
+        <p>Solicita un turno a la derecha y llama a los clientes desde la izquierda. Barbería Devin y sus cinco clientes iniciales son ficticios. Abre esta página en dos dispositivos: ambos se actualizan al instante gracias a Supabase Realtime.</p></div>
       <div className="buttons">
         <button className="button secondary" disabled={resetting} onClick={() => void reset()}><RotateCcw size={17} /> Reiniciar demo</button>
         <a className="button secondary" href={`/tv/${DEMO_SLUG}`} target="_blank" rel="noreferrer"><MonitorPlay size={17} /> Pantalla TV</a>

@@ -278,9 +278,9 @@ begin
 end;
 $$;
 
--- Shared demo: Barbería Santiago with five fictional customers, created once.
+-- Shared demo: Barbería Devin with five fictional customers, created once.
 insert into private.businesses(owner_id, slug, name, is_demo)
-values (null, 'barberia-santiago', 'Barbería Santiago', true)
+values (null, 'barberia-santiago', 'Barbería Devin', true)
 on conflict (slug) do nothing;
 do $$
 declare

@@ -3,9 +3,9 @@ import { ArrowRight, BarChart3, Check, Clock3, Copy, Download, ExternalLink, Lis
 import { QRCodeSVG } from 'qrcode.react'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { duration, hourlyCounts, message, rpc, supabase, ticketNumber, useQueue } from './data'
+import { DEMO_SLUG, duration, hourlyCounts, message, rpc, supabase, ticketNumber, useQueue } from './data'
 import type { AdminQueue, Business } from './data'
-import { ErrorNotice, Live, MissingConfig } from './ui'
+import { ErrorNotice, Live } from './ui'
 
 function Auth({ db }: { db: SupabaseClient }) {
   const [signup, setSignup] = useState(false)
@@ -99,9 +99,14 @@ export function AdminPage() {
   }, [])
 
   return <main className="page">
-    {!supabase ? <MissingConfig /> : session ? <BusinessSetup key={session.user.id} db={supabase} />
+    {session ? <BusinessSetup key={session.user.id} db={supabase} />
       : session === undefined && !error ? <p role="status">Comprobando sesión…</p>
-        : <><ErrorNotice error={error} /><Auth db={supabase} /></>}
+        : <div className="stack">
+          <ErrorNotice error={error} />
+          <AdminQueuePanel db={supabase!} slug={DEMO_SLUG} demo />
+          <div className="auth-divider stack"><p className="eyebrow">PASO OPCIONAL</p><h2>¿Quieres tu propia fila?</h2><p>Inicia sesión o crea una cuenta para registrar tu negocio. Explorar la demostración no requiere cuenta.</p></div>
+          <Auth db={supabase!} />
+        </div>}
   </main>
 }
 

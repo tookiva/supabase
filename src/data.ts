@@ -2,9 +2,12 @@ import { createClient } from '@supabase/supabase-js'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { useEffect, useRef, useState } from 'react'
 
-const url = import.meta.env.VITE_SUPABASE_URL
-const key = import.meta.env.VITE_SUPABASE_ANON_KEY
-export const supabase = url && key ? createClient(url, key) : null
+// Claves públicas del proyecto de demostración; la seguridad la garantiza RLS, no el secreto.
+const fallbackUrl = 'https://tmxdzrnbmoiuvilqdkqi.supabase.co'
+const fallbackKey = 'sb_publishable_7dRZK9eXxApESv34BV-WZA_-i3y8Ubc'
+const url = import.meta.env.VITE_SUPABASE_URL || fallbackUrl
+const key = import.meta.env.VITE_SUPABASE_ANON_KEY || fallbackKey
+export const supabase = createClient(url, key)
 
 export const DEMO_SLUG = 'barberia-santiago'
 
